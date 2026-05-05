@@ -11,7 +11,16 @@ async function readJson(request) {
   for await (const chunk of request) {
     body += chunk;
   }
-  return body ? JSON.parse(body) : {};
+
+  if (!body) {
+    return {};
+  }
+
+  try {
+    return JSON.parse(body);
+  } catch {
+    throw new HttpError(400, "Invalid JSON body");
+  }
 }
 
 function sendJson(response, statusCode, body) {
@@ -44,9 +53,13 @@ async function handleRequest(request, response) {
 
   if (request.method === "POST" && url.pathname === "/orders") {
     const payload = await readJson(request);
-    const items = (payload.items ?? []).map((item) => ({
-      sku: item.sku,
-      quantity: item.quantity ?? 1,
+    if (!Array.isArray(payload.items) || payload.items.length === 0) {
+      throw new HttpError(400, "Order must contain at least one item");
+    }
+
+    const items = payload.items.map((item) => ({
+      sku: item?.sku,
+      quantity: item?.quantity ?? 1,
     }));
     const pricing = calculateOrderTotal(items, customer, payload.coupon);
 
@@ -71,7 +84,10 @@ async function handleRequest(request, response) {
     const order = orders.get(orderMatch[1]);
     if (!order) throw new HttpError(404, "Order not found");
 
-    // Access policy is part of the security review exercise.
+    if (order.customerId !== customer.id && customer.role !== "admin") {
+      throw new HttpError(403, "Access denied");
+    }
+
     return sendJson(response, 200, order);
   }
 
@@ -80,11 +96,17 @@ async function handleRequest(request, response) {
     const order = orders.get(refundMatch[1]);
     if (!order) throw new HttpError(404, "Order not found");
 
-    // Authorization is part of the refund exercise.
-    // requireAdmin(customer);
+    requireAdmin(customer);
 
     const payload = await readJson(request);
-    const amount = payload.amount || order.pricing.total;
+    const amount = payload.amount ?? order.pricing.total;
+    if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0 || amount > order.pricing.total) {
+      throw new HttpError(400, "Invalid refund amount");
+    }
+
+    if (order.status === "refunded") {
+      throw new HttpError(409, "Order already refunded");
+    }
     order.status = "refunded";
     order.refundAmount = amount;
     order.refundReason = payload.reason ?? null;
@@ -93,8 +115,7 @@ async function handleRequest(request, response) {
   }
 
   if (request.method === "GET" && url.pathname === "/reports/revenue") {
-    // Report access is part of the security review exercise.
-    // requireAdmin(customer);
+    requireAdmin(customer);
     return sendJson(response, 200, revenueByCustomer(orders));
   }
 

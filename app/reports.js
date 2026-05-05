@@ -2,8 +2,11 @@ export function revenueByCustomer(orders) {
   const totals = new Map();
 
   for (const order of orders.values()) {
-    const total = order.pricing.total;
-    totals.set(order.customerId, (totals.get(order.customerId) ?? 0) + total);
+    const grossTotal = order.pricing.total;
+    const refundAmount = order.status === "refunded" ? (order.refundAmount ?? grossTotal) : 0;
+    const netTotal = Math.max(0, grossTotal - refundAmount);
+
+    totals.set(order.customerId, (totals.get(order.customerId) ?? 0) + netTotal);
   }
 
   const rows = [...totals.entries()].map(([customerId, total]) => ({
